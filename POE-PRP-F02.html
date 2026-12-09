@@ -32,6 +32,7 @@
     label { font-size: 0.88rem; font-weight: 600; margin-bottom: 6px; color: #334155; }
     input[type="text"], input[type="email"], input[type="tel"], input[type="date"], input[type="number"], input[type="file"], select, textarea { padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.95rem; outline: none; transition: all 0.2s ease; background-color: #fff; }
     input[type="file"] { padding: 8px; background: #f8fafc; cursor: pointer; }
+    input[readonly] { background-color: #f1f5f9; color: #334155; cursor: not-allowed; }
     input:focus, select:focus, textarea:focus { border-color: var(--primary-color); box-shadow: 0 0 0 3px var(--focus-ring); }
     textarea { resize: vertical; min-height: 80px; }
     .checkbox-group { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-top: 4px; }
@@ -104,12 +105,8 @@
       <div class="grid-2">
         <div class="form-group">
           <label for="atendidoPor">Atendido por: *</label>
-          <select id="atendidoPor" name="atendidoPor" required>
-            <option value="">Seleccione una opción...</option>
-            <option value="Gustavo Rioja">Gustavo Rioja</option>
-            <option value="Isabel Rivera">Isabel Rivera</option>
-	    <option value="Pamela de Lira">Pamela de Lira</option>
-          </select>
+          <!-- Fijo: siempre es el usuario de la sesión (el Apps Script también lo impone) -->
+          <input type="text" id="atendidoPor" name="atendidoPor" readonly required tabindex="-1" title="Se toma del usuario que inició sesión" />
         </div>
         <div class="form-group">
           <label for="cliente">Cliente / Razón Social *</label>
@@ -365,8 +362,7 @@
     // Valores iniciales: fecha de hoy y "Atendido por" con el usuario de la sesión
     function valoresIniciales() {
       document.getElementById("fecha").value = hoyLocal();
-      const atendido = document.getElementById("atendidoPor");
-      if ([...atendido.options].some(o => o.value === sesion.nombre)) atendido.value = sesion.nombre;
+      document.getElementById("atendidoPor").value = sesion.nombre;
     }
 
     valoresIniciales();
