@@ -135,6 +135,16 @@
     @media (max-width: 650px) { .maquila-fila { grid-template-columns: 1fr; gap: 4px; } }
     .subtitulo { font-size: 0.82rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.4px; margin: 16px 0 4px; padding-top: 14px; border-top: 1px solid #e2e8f0; }
 
+    /* Actualizar varias órdenes a la vez */
+    .grupo-cabecera { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+    .grupo-cabecera .contador { margin: 0; }
+    .orden-item.grupo-item { grid-template-columns: auto auto 1fr auto; }
+    .grupo-item input { width: 16px; height: 16px; accent-color: var(--primary-color); cursor: pointer; }
+    .barra-grupo { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; padding: 12px; background: #f8fafc; border: 1px solid var(--border-color); border-radius: 8px; }
+    .barra-grupo #numSel { font-size: 0.88rem; color: #334155; }
+    .barra-grupo #comentarioGrupo { flex: 1; min-width: 180px; }
+    .barra-grupo .btn-submit { width: auto; margin-top: 0; padding: 10px 22px; font-size: 0.92rem; }
+
     .acciones { display: flex; justify-content: flex-end; margin-top: 8px; }
     .cargando { opacity: 0.5; pointer-events: none; }
     .oculto { display: none !important; }
@@ -149,6 +159,8 @@
       .botones-datos { flex-direction: column-reverse; }
       .orden-item { grid-template-columns: auto 1fr; }
       .orden-item .badge { grid-column: 1 / -1; justify-self: start; }
+      .orden-item.grupo-item { grid-template-columns: auto auto 1fr; }
+      .barra-grupo .btn-submit { width: 100%; }
       .etapa { flex-direction: column; align-items: flex-start; }
     }
   </style>
@@ -176,6 +188,37 @@
     </div>
 
     <div class="contenido">
+      <!-- CAMBIO DE ESTADO DE VARIAS OP A LA VEZ -->
+      <h2 class="section-title titulo-con-accion">
+        <span>Actualizar varias órdenes de producción</span>
+        <button type="button" class="link-btn" id="btnGrupo" aria-expanded="false" aria-controls="panelGrupo">Mostrar</button>
+      </h2>
+      <div id="panelGrupo" class="oculto">
+        <div class="filtros">
+          <input type="text" id="filtroGrupo" placeholder="Buscar por OP, folio, cliente o producto" autocomplete="off" />
+          <label class="check"><input type="checkbox" id="verCerradas" /> Mostrar terminadas y canceladas</label>
+        </div>
+        <div class="grupo-cabecera">
+          <label class="check"><input type="checkbox" id="selTodas" /> Seleccionar todas las visibles</label>
+          <span class="contador" id="contadorGrupo"></span>
+        </div>
+        <ul class="orden-lista" id="listaGrupo"></ul>
+        <div class="barra-grupo">
+          <strong id="numSel">0 seleccionadas</strong>
+          <select id="estadoGrupo" aria-label="Nuevo estado">
+            <option value="">Cambiar estado a...</option>
+            <option>Abierta</option>
+            <option>En producción</option>
+            <option>Terminada</option>
+            <option>Cancelada</option>
+          </select>
+          <input type="text" id="comentarioGrupo" maxlength="500" placeholder="Comentario para el Historial (opcional)" />
+          <button type="button" class="btn-submit" id="btnAplicarGrupo" disabled>Aplicar</button>
+          <button type="button" class="link-btn oculto" id="btnLimpiarGrupo">Quitar selección</button>
+        </div>
+        <div id="mensajeGrupo" class="mensaje"></div>
+      </div>
+
       <!-- 1. BUSCAR TRABAJO -->
       <h2 class="section-title">1. Seleccionar Trabajo</h2>
       <div class="filtros">
@@ -601,6 +644,171 @@
       return li;
     }
 
+    // ---------- Actualizar varias OP a la vez ----------
+    const CLAVE_OPS = "itexListaOPs"; // la misma lista que usa POE-PRP-F04
+    const CERRADAS = ["Terminada", "Cancelada"];
+    const BADGE_ESTADO = { "Abierta": "badge badge-espera", "En producción": "badge badge-faltan",
+      "Terminada": "badge badge-listo", "Cancelada": "badge badge-cerrada" };
+    const panelGrupo = $("panelGrupo");
+    const mensajeGrupo = $("mensajeGrupo");
+    let opsGrupo = [];
+    let grupoCargado = false;
+    const selGrupo = new Set(); // números de OP marcados (se conservan aunque el filtro los oculte)
+
+    $("btnGrupo").addEventListener("click", () => {
+      const abrir = panelGrupo.classList.contains("oculto");
+      panelGrupo.classList.toggle("oculto", !abrir);
+      $("btnGrupo").textContent = abrir ? "Ocultar" : "Mostrar";
+      $("btnGrupo").setAttribute("aria-expanded", String(abrir));
+      if (abrir && !grupoCargado) cargarOPsGrupo();
+    });
+
+    async function cargarOPsGrupo() {
+      grupoCargado = true;
+      const previa = leerGuardado(CLAVE_OPS);
+      if (Array.isArray(previa)) {
+        opsGrupo = previa;
+        pintarGrupo();
+        $("contadorGrupo").textContent += " · actualizando...";
+      } else {
+        $("contadorGrupo").textContent = "Cargando órdenes...";
+      }
+      try {
+        opsGrupo = await llamar("ops");
+        guardarLista(CLAVE_OPS, opsGrupo);
+        pintarGrupo();
+      } catch (err) {
+        grupoCargado = false;
+        pintarGrupo();
+        mostrarMensaje("No se pudo cargar la lista de órdenes: " + err.message, "error", mensajeGrupo);
+      }
+    }
+
+    function visiblesGrupo() {
+      const q = $("filtroGrupo").value.trim().toLowerCase();
+      return opsGrupo.filter(o => ($("verCerradas").checked || !CERRADAS.includes(o.estado)) &&
+        (!q || `${o.op} ${o.folio} ${o.cliente} ${o.producto}`.toLowerCase().includes(q)));
+    }
+
+    function pintarGrupo() {
+      const existentes = new Set(opsGrupo.map(o => o.op));
+      [...selGrupo].forEach(n => { if (!existentes.has(n)) selGrupo.delete(n); });
+      const visibles = visiblesGrupo();
+      const lista = $("listaGrupo");
+      $("contadorGrupo").textContent = visibles.length === 1 ? "1 orden" : `${visibles.length} órdenes`;
+      lista.innerHTML = "";
+      if (!visibles.length) {
+        const li = document.createElement("li");
+        li.className = "vacio";
+        li.textContent = opsGrupo.length ? "No hay órdenes que coincidan con la búsqueda." : "Todavía no hay órdenes de producción.";
+        lista.appendChild(li);
+      }
+      visibles.forEach(o => {
+        const li = document.createElement("li");
+        const fila = document.createElement("label");
+        fila.className = "orden-item grupo-item" + (selGrupo.has(o.op) ? " activa" : "");
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = selGrupo.has(o.op);
+        cb.addEventListener("change", () => {
+          if (cb.checked) selGrupo.add(o.op); else selGrupo.delete(o.op);
+          fila.classList.toggle("activa", cb.checked);
+          actualizarBarraGrupo();
+        });
+        const numero = document.createElement("span");
+        numero.className = "folio";
+        numero.textContent = o.op;
+        const detalle = document.createElement("span");
+        detalle.className = "detalle";
+        detalle.textContent = [o.cliente || "Sin cliente", o.producto].filter(Boolean).join(" · ");
+        const small = document.createElement("small");
+        small.textContent = ` · ${o.folio}` + (o.fechaEntrega ? ` · entrega ${o.fechaEntrega}` : "");
+        detalle.appendChild(small);
+        const badge = document.createElement("span");
+        badge.className = BADGE_ESTADO[o.estado] || "badge badge-espera";
+        badge.textContent = o.estado;
+        badge.title = o.general || o.estado;
+        fila.append(cb, numero, detalle, badge);
+        li.appendChild(fila);
+        lista.appendChild(li);
+      });
+      actualizarBarraGrupo();
+    }
+
+    function actualizarBarraGrupo() {
+      const n = selGrupo.size;
+      const visibles = visiblesGrupo();
+      const marcadasVisibles = visibles.filter(o => selGrupo.has(o.op)).length;
+      const ocultas = n - marcadasVisibles;
+      $("numSel").textContent = (n === 1 ? "1 seleccionada" : `${n} seleccionadas`) +
+        (ocultas ? ` (${ocultas} oculta${ocultas === 1 ? "" : "s"} por el filtro)` : "");
+      $("btnAplicarGrupo").disabled = !n || !$("estadoGrupo").value;
+      $("btnLimpiarGrupo").classList.toggle("oculto", !n);
+      const todas = $("selTodas");
+      todas.disabled = !visibles.length;
+      todas.checked = visibles.length > 0 && marcadasVisibles === visibles.length;
+      todas.indeterminate = marcadasVisibles > 0 && marcadasVisibles < visibles.length;
+    }
+
+    $("selTodas").addEventListener("change", e => {
+      visiblesGrupo().forEach(o => { if (e.target.checked) selGrupo.add(o.op); else selGrupo.delete(o.op); });
+      pintarGrupo();
+    });
+    $("filtroGrupo").addEventListener("input", pintarGrupo);
+    $("verCerradas").addEventListener("change", pintarGrupo);
+    $("estadoGrupo").addEventListener("change", actualizarBarraGrupo);
+    $("btnLimpiarGrupo").addEventListener("click", () => { selGrupo.clear(); pintarGrupo(); });
+
+    $("btnAplicarGrupo").addEventListener("click", async () => {
+      const estado = $("estadoGrupo").value;
+      const numeros = [...selGrupo];
+      if (!estado || !numeros.length) return;
+      const cuales = numeros.length === 1 ? `la orden ${numeros[0]}` : `${numeros.length} órdenes`;
+      if (!confirm(`¿Marcar ${cuales} como «${estado}»?`)) return;
+      const btn = $("btnAplicarGrupo");
+      btn.disabled = true;
+      btn.textContent = "Aplicando...";
+      $("listaGrupo").classList.add("cargando");
+      mensajeGrupo.style.display = "none";
+      try {
+        const r = await llamar("estadoOPs", { ops: JSON.stringify(numeros), estado, comentario: $("comentarioGrupo").value.trim() });
+        opsGrupo = r.ops;
+        guardarLista(CLAVE_OPS, opsGrupo);
+        selGrupo.clear();
+        $("estadoGrupo").value = "";
+        $("comentarioGrupo").value = "";
+        pintarGrupo();
+        const partes = [r.actualizadas.length === 1 ? `1 orden marcada como «${estado}»` : `${r.actualizadas.length} órdenes marcadas como «${estado}»`];
+        if (r.sinCambio.length) partes.push(r.sinCambio.length === 1 ? "1 ya estaba así" : `${r.sinCambio.length} ya estaban así`);
+        if (r.noEncontradas.length) partes.push(`no se encontraron: ${r.noEncontradas.join(", ")}`);
+        mostrarMensaje(partes.join(" · ") + ".", r.noEncontradas.length ? "error" : "success", mensajeGrupo);
+        if (r.actualizadas.length) refrescarTrasGrupo(r.actualizadas);
+      } catch (err) {
+        mostrarMensaje("No se aplicaron los cambios: " + err.message, "error", mensajeGrupo);
+      } finally {
+        $("listaGrupo").classList.remove("cargando");
+        btn.textContent = "Aplicar";
+        actualizarBarraGrupo();
+      }
+    });
+
+    // Tras un cambio en grupo: renueva la lista de trabajos y, si está abierto uno afectado, lo vuelve a leer
+    async function refrescarTrasGrupo(numeros) {
+      cargarOrdenes();
+      if (!orden || !orden.ordenes.some(o => numeros.includes(o.op))) return;
+      if (hayCambios()) {
+        mostrarMensaje("El trabajo abierto tiene cambios sin guardar: guárdalos o vuelve a abrirlo para ver el estado nuevo de sus órdenes.", "error", mensajeOP);
+        return;
+      }
+      try {
+        orden = await llamar("orden", { folio: orden.folio });
+        pintarOrden();
+        if (opSel && numeros.includes(opSel.op)) await abrirOP(opSel.op, true);
+      } catch (err) {
+        console.error("No se pudo actualizar el trabajo abierto:", err);
+      }
+    }
+
     // ---------- Lista de trabajos ----------
     async function cargarOrdenes() {
       const previa = leerGuardado(CLAVE_LISTA);
@@ -728,6 +936,8 @@
       });
       guardarLista(CLAVE_LISTA, ordenes);
       try { localStorage.removeItem("itexListaOPs"); } catch {} // la lista de F04 cambió: que se vuelva a pedir
+      // La lista para actualizar varias OP también cambió: se recarga si está a la vista
+      if (!panelGrupo.classList.contains("oculto")) cargarOPsGrupo(); else grupoCargado = false;
       pintarLista();
     }
 
